@@ -994,8 +994,11 @@ class Twitch:
             if channel is self._idle_channel:
                 await channel.update_stream()
             if not channel.online:
-                # if the channel isn't online anymore, we stop watching it
+                # if the channel isn't online anymore, re-run channel selection
+                idle_channel_went_offline = channel is self._idle_channel
                 self.stop_watching()
+                if idle_channel_went_offline:
+                    self.change_state(State.CHANNEL_SWITCH)
                 continue
             # logger.log(CALL, f"Sending watch payload to: {channel.name}")
             last_sent: float = time()
@@ -1236,6 +1239,13 @@ class Twitch:
     async def _community_points_loop(self) -> NoReturn:
         while True:
             await asyncio.sleep(300)
+            if self._state is State.IDLE:
+                idle_channel = await self.get_idle_channel()
+                if idle_channel is not None:
+                    self.watch(idle_channel)
+                    self.change_state(State.CHANNEL_SWITCH)
+                else:
+                    self.stop_watching()
             channel = self.watching_channel.get_with_default(None)
             if channel is not None:
                 await self.claim_channel_points(channel)

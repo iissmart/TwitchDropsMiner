@@ -1711,11 +1711,20 @@ class SettingsPanel:
         ttk.Label(
             checkboxes_frame, text="Channel login"
         ).grid(column=0, row=(irow := irow + 1), sticky="e")
-        ttk.Entry(
+        idle_entry = ttk.Entry(
             checkboxes_frame,
             width=24,
             textvariable=self._vars["idle_channel"],
-        ).grid(column=1, row=irow, sticky="w")
+        )
+        idle_entry.grid(column=1, row=irow, sticky="w")
+        idle_entry.bind(
+            "<FocusOut>",
+            lambda _event: self._manager._twitch.change_state(State.RESTART),
+        )
+        idle_entry.bind(
+            "<Return>",
+            lambda _event: self._manager._twitch.change_state(State.RESTART),
+        )
         self._vars["idle_channel"].trace_add(
             "write",
             lambda *_: setattr(
