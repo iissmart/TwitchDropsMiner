@@ -1010,6 +1010,8 @@ class ChannelList:
     def set_watching(self, channel: Channel):
         self.clear_watching()
         iid = channel.iid
+        if iid not in self._channel_map:
+            self.display(channel, add=True)
         self._table.item(iid, tags="watching")
         self._table.see(iid)
 
