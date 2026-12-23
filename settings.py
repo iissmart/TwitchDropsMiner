@@ -37,6 +37,8 @@ default_settings: SettingsFile = {
     "enable_badges_emotes": False,
     "available_drops_check": False,
     "priority_mode": PriorityMode.PRIORITY_ONLY,
+    "idle_enabled": False,
+    "idle_channel": "",
 }
 
 
@@ -61,6 +63,8 @@ class Settings:
     enable_badges_emotes: bool
     available_drops_check: bool
     priority_mode: PriorityMode
+    idle_enabled: bool
+    idle_channel: str
 
     PASSTHROUGH = ("_settings", "_args", "_altered")
 

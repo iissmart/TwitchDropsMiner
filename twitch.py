@@ -532,6 +532,9 @@ class Twitch:
         self.watching_channel: AwaitableValue[Channel] = AwaitableValue()
         self._watching_task: asyncio.Task[None] | None = None
         self._watching_restart = asyncio.Event()
+        self._idle_channel: Channel | None = None
+        self._idle_channel_login: str | None = None
+        self._community_points_task: asyncio.Task[None] | None = None
         # Websocket
         self.websocket = WebsocketPool(self)
         # Maintenance task
@@ -578,6 +581,9 @@ class Twitch:
         if self._watching_task is not None:
             self._watching_task.cancel()
             self._watching_task = None
+        if self._community_points_task is not None:
+            self._community_points_task.cancel()
+            self._community_points_task = None
         if self._mnt_task is not None:
             self._mnt_task.cancel()
             self._mnt_task = None
@@ -698,11 +704,18 @@ class Twitch:
         if self._watching_task is not None:
             self._watching_task.cancel()
         self._watching_task = asyncio.create_task(self._watch_loop())
+        if self._community_points_task is not None:
+            self._community_points_task.cancel()
+        self._community_points_task = asyncio.create_task(self._community_points_loop())
         # Add default topics
         self.websocket.add_topics([
             WebsocketTopic("User", "Drops", auth_state.user_id, self.process_drops),
             WebsocketTopic(
                 "User", "Notifications", auth_state.user_id, self.process_notifications
+            ),
+            WebsocketTopic(
+                "User", "CommunityPoints", auth_state.user_id,
+                self.process_community_points,
             ),
         ])
         full_cleanup: bool = False
@@ -949,9 +962,14 @@ class Twitch:
                     # break the state change chain by clearing the flag
                     self._state_change.clear()
                 else:
-                    # not watching anything and there isn't anything to watch either
-                    self.print(_("status", "no_channel"))
-                    self.change_state(State.IDLE)
+                    idle_channel = await self.get_idle_channel()
+                    if idle_channel is not None:
+                        self.watch(idle_channel)
+                        self._state_change.clear()
+                    else:
+                        # not watching anything and there isn't anything to watch either
+                        self.print(_("status", "no_channel"))
+                        self.change_state(State.IDLE)
                 del new_watching, selected_channel, watching_channel
             elif self._state is State.RESTART:
                 raise ReloadRequest()
@@ -973,6 +991,8 @@ class Twitch:
         interval: float = WATCH_INTERVAL.total_seconds()
         while True:
             channel: Channel = await self.watching_channel.get()
+            if channel is self._idle_channel:
+                await channel.update_stream()
             if not channel.online:
                 # if the channel isn't online anymore, we stop watching it
                 self.stop_watching()
@@ -1066,6 +1086,36 @@ class Twitch:
         logger.log(CALL, "Maintenance task requests a reload")
         self.change_state(State.INVENTORY_FETCH)
 
+    async def get_idle_channel(self) -> Channel | None:
+        """Resolve and return the configured idle channel if it is live."""
+        if not self.settings.idle_enabled:
+            return None
+        login = self.settings.idle_channel.strip().lower().lstrip("@").rstrip("/")
+        if not login:
+            return None
+        if login != self._idle_channel_login:
+            self._idle_channel = None
+            self._idle_channel_login = login
+        if self._idle_channel is None:
+            try:
+                response = await self.gql_request(
+                    GQL_QUERIES["GetStreamInfo"].with_variables({"channel": login})
+                )
+            except GQLException:
+                return None
+            channel_data: JsonType | None = response["data"]["user"]
+            if channel_data is None:
+                return None
+            self._idle_channel = Channel(
+                self,
+                id=channel_data["id"],
+                login=channel_data["login"],
+                display_name=channel_data.get("displayName"),
+            )
+        if not await self._idle_channel.update_stream():
+            return None
+        return self._idle_channel
+
     def can_watch(self, channel: Channel) -> bool:
         """
         Determines if the given channel qualifies as a watching candidate.
@@ -1120,6 +1170,94 @@ class Twitch:
         self.gui.clear_drop()
         self.watching_channel.clear()
         self.gui.channels.clear_watching()
+
+    @staticmethod
+    def _find_channel_point_claim(data: Any) -> tuple[str | None, str | None]:
+        claim_id: str | None = None
+        channel_id: str | None = None
+        if isinstance(data, dict):
+            claim_id = (
+                str(data[key])
+                if (key := next((key for key in ("claimID", "claimId", "claim_id") if key in data and data[key] is not None), None)) is not None
+                else claim_id
+            )
+            channel_id = (
+                str(data[key])
+                if (key := next((key for key in ("channelID", "channelId", "channel_id") if key in data and data[key] is not None), None)) is not None
+                else channel_id
+            )
+            for value in data.values():
+                nested_claim, nested_channel = Twitch._find_channel_point_claim(value)
+                claim_id = claim_id or nested_claim
+                channel_id = channel_id or nested_channel
+        elif isinstance(data, list):
+            for value in data:
+                nested_claim, nested_channel = Twitch._find_channel_point_claim(value)
+                claim_id = claim_id or nested_claim
+                channel_id = channel_id or nested_channel
+        return claim_id, channel_id
+
+    async def claim_channel_points(self, channel: Channel) -> None:
+        try:
+            context = await self.gql_request(
+                GQL_QUERIES["ChannelPointsContext"].with_variables(
+                    {"channelLogin": channel._login}
+                )
+            )
+        except GQLException:
+            return
+        claim_id, channel_id = self._find_channel_point_claim(context)
+        if claim_id is None:
+            return
+        try:
+            await self.gql_request(
+                GQL_QUERIES["ClaimCommunityPoints"].with_variables({
+                    "input": {
+                        "claimID": claim_id,
+                        "channelID": channel_id or str(channel.id),
+                    }
+                })
+            )
+        except GQLException:
+            return
+        logger.log(CALL, f"Claimed channel points from: {channel.name}")
+
+    @task_wrapper(critical=True)
+    async def _community_points_loop(self) -> NoReturn:
+        while True:
+            await asyncio.sleep(300)
+            channel = self.watching_channel.get_with_default(None)
+            if channel is not None:
+                await self.claim_channel_points(channel)
+
+    @task_wrapper
+    async def process_community_points(self, user_id: int, message: JsonType) -> None:
+        del user_id
+        claim_id, channel_id = self._find_channel_point_claim(message)
+        if claim_id is None:
+            return
+        channel = None
+        if channel_id is not None:
+            try:
+                channel = self.channels.get(int(channel_id))
+            except (TypeError, ValueError):
+                channel = None
+        if channel is None:
+            channel = self.watching_channel.get_with_default(None)
+        if channel is None:
+            return
+        try:
+            await self.gql_request(
+                GQL_QUERIES["ClaimCommunityPoints"].with_variables({
+                    "input": {
+                        "claimID": claim_id,
+                        "channelID": channel_id or str(channel.id),
+                    }
+                })
+            )
+        except GQLException:
+            return
+        logger.log(CALL, f"Claimed channel points from: {channel.name}")
 
     def restart_watching(self):
         self.gui.progress.stop_timer()

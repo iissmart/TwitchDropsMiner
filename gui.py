@@ -1582,6 +1582,8 @@ class _SettingsVars(TypedDict):
     tray_notifications: IntVar
     enable_badges_emotes: IntVar
     available_drops_check: IntVar
+    idle_enabled: IntVar
+    idle_channel: StringVar
 
 
 class SettingsPanel:
@@ -1621,6 +1623,8 @@ class SettingsPanel:
             "available_drops_check": IntVar(
                 master, int(self._settings.available_drops_check)
             ),
+            "idle_enabled": IntVar(master, int(self._settings.idle_enabled)),
+            "idle_channel": StringVar(master, self._settings.idle_channel),
         }
         self._game_names: set[str] = set()
         master.rowconfigure(0, weight=1)
@@ -1689,6 +1693,37 @@ class SettingsPanel:
             variable=self._vars["dark_mode"],
             command=self.update_dark_mode,
         ).grid(column=1, row=irow, sticky="w")
+        ttk.Label(
+            checkboxes_frame, text="Idle channel"
+        ).grid(column=0, row=(irow := irow + 1), sticky="e")
+        ttk.Checkbutton(
+            checkboxes_frame,
+            variable=self._vars["idle_enabled"],
+            command=lambda: (
+                setattr(
+                    self._settings,
+                    "idle_enabled",
+                    bool(self._vars["idle_enabled"].get()),
+                ),
+                self._manager._twitch.change_state(State.RESTART),
+            ),
+        ).grid(column=1, row=irow, sticky="w")
+        ttk.Label(
+            checkboxes_frame, text="Channel login"
+        ).grid(column=0, row=(irow := irow + 1), sticky="e")
+        ttk.Entry(
+            checkboxes_frame,
+            width=24,
+            textvariable=self._vars["idle_channel"],
+        ).grid(column=1, row=irow, sticky="w")
+        self._vars["idle_channel"].trace_add(
+            "write",
+            lambda *_: setattr(
+                self._settings,
+                "idle_channel",
+                self._vars["idle_channel"].get().strip().lower(),
+            ),
+        )
         ttk.Label(
             checkboxes_frame, text=_("gui", "settings", "general", "priority_mode")
         ).grid(column=0, row=(irow := irow + 1), sticky="e")
