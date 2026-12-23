@@ -534,6 +534,7 @@ class Twitch:
         self._watching_restart = asyncio.Event()
         self._idle_channel: Channel | None = None
         self._idle_channel_login: str | None = None
+        self._claimed_channel_point_claims: set[str] = set()
         self._community_points_task: asyncio.Task[None] | None = None
         # Websocket
         self.websocket = WebsocketPool(self)
@@ -969,7 +970,7 @@ class Twitch:
                     idle_channel = await self.get_idle_channel()
                     if idle_channel is not None:
                         self.watch(idle_channel)
-                        self._state_change.clear()
+                        self.change_state(State.IDLE)
                     else:
                         # not watching anything and there isn't anything to watch either
                         self.print(_("status", "no_channel"))
@@ -1002,7 +1003,7 @@ class Twitch:
                 idle_channel_went_offline = channel is self._idle_channel
                 self.stop_watching()
                 if idle_channel_went_offline:
-                    self.change_state(State.CHANNEL_SWITCH)
+                    self.change_state(State.IDLE)
                 continue
             # logger.log(CALL, f"Sending watch payload to: {channel.name}")
             last_sent: float = time()
@@ -1011,7 +1012,7 @@ class Twitch:
                 logger.log(CALL, f"Watch requested failed for channel: {channel.name}")
             # wait ~15 seconds for a progress update
             await asyncio.sleep(15 - min(time() - last_sent, 15))
-            if self.gui.progress.minute_almost_done():
+            if channel is not self._idle_channel and self.gui.progress.minute_almost_done():
                 # If the previous update was more than ~60s ago, and the progress tracker
                 # isn't counting down anymore, that means Twitch has temporarily
                 # stopped reporting drop's progress. To ensure the timer keeps at least somewhat
@@ -1177,6 +1178,7 @@ class Twitch:
         self.gui.tray.change_icon("active")
         self.gui.channels.set_watching(channel)
         self.watching_channel.set(channel)
+        self._watching_restart.set()
         if update_status and previous_channel is not channel:
             if channel is self._idle_channel:
                 status_text = f"Idling on {channel.name} (no drops to mine)"
@@ -1195,29 +1197,49 @@ class Twitch:
 
     @staticmethod
     def _find_channel_point_claim(data: Any) -> tuple[str | None, str | None]:
-        claim_id: str | None = None
-        channel_id: str | None = None
         if isinstance(data, dict):
-            claim_id = (
-                str(data[key])
-                if (key := next((key for key in ("claimID", "claimId", "claim_id") if key in data and data[key] is not None), None)) is not None
-                else claim_id
+            claim_id = next(
+                (str(data[key]) for key in ("claimID", "claimId", "claim_id")
+                 if key in data and data[key] is not None),
+                None,
             )
-            channel_id = (
-                str(data[key])
-                if (key := next((key for key in ("channelID", "channelId", "channel_id") if key in data and data[key] is not None), None)) is not None
-                else channel_id
+            channel_id = next(
+                (str(data[key]) for key in ("channelID", "channelId", "channel_id")
+                 if key in data and data[key] is not None),
+                None,
             )
+            if claim_id is not None:
+                return claim_id, channel_id
             for value in data.values():
-                nested_claim, nested_channel = Twitch._find_channel_point_claim(value)
-                claim_id = claim_id or nested_claim
-                channel_id = channel_id or nested_channel
+                claim_id, channel_id = Twitch._find_channel_point_claim(value)
+                if claim_id is not None:
+                    return claim_id, channel_id
         elif isinstance(data, list):
             for value in data:
-                nested_claim, nested_channel = Twitch._find_channel_point_claim(value)
-                claim_id = claim_id or nested_claim
-                channel_id = channel_id or nested_channel
-        return claim_id, channel_id
+                claim_id, channel_id = Twitch._find_channel_point_claim(value)
+                if claim_id is not None:
+                    return claim_id, channel_id
+        return None, None
+
+    async def _claim_channel_points(
+        self, channel: Channel, claim_id: str, channel_id: str | None
+    ) -> None:
+        if claim_id in self._claimed_channel_point_claims:
+            return
+        self._claimed_channel_point_claims.add(claim_id)
+        try:
+            await self.gql_request(
+                GQL_QUERIES["ClaimCommunityPoints"].with_variables({
+                    "input": {
+                        "claimID": claim_id,
+                        "channelID": channel_id or str(channel.id),
+                    }
+                })
+            )
+        except GQLException:
+            self._claimed_channel_point_claims.discard(claim_id)
+            return
+        self.print(f"Claimed channel points from: {channel.name}")
 
     async def claim_channel_points(self, channel: Channel) -> None:
         try:
@@ -1231,18 +1253,7 @@ class Twitch:
         claim_id, channel_id = self._find_channel_point_claim(context)
         if claim_id is None:
             return
-        try:
-            await self.gql_request(
-                GQL_QUERIES["ClaimCommunityPoints"].with_variables({
-                    "input": {
-                        "claimID": claim_id,
-                        "channelID": channel_id or str(channel.id),
-                    }
-                })
-            )
-        except GQLException:
-            return
-        self.print(f"Claimed channel points from: {channel.name}")
+        await self._claim_channel_points(channel, claim_id, channel_id)
 
     @task_wrapper(critical=True)
     async def _community_points_loop(self) -> NoReturn:
@@ -1252,7 +1263,7 @@ class Twitch:
                 idle_channel = await self.get_idle_channel()
                 if idle_channel is not None:
                     self.watch(idle_channel)
-                    self.change_state(State.CHANNEL_SWITCH)
+                    self.change_state(State.IDLE)
                 else:
                     self.stop_watching()
             channel = self.watching_channel.get_with_default(None)
@@ -1275,18 +1286,7 @@ class Twitch:
             channel = self.watching_channel.get_with_default(None)
         if channel is None:
             return
-        try:
-            await self.gql_request(
-                GQL_QUERIES["ClaimCommunityPoints"].with_variables({
-                    "input": {
-                        "claimID": claim_id,
-                        "channelID": channel_id or str(channel.id),
-                    }
-                })
-            )
-        except GQLException:
-            return
-        self.print(f"Claimed channel points from: {channel.name}")
+        await self._claim_channel_points(channel, claim_id, channel_id)
 
     def restart_watching(self):
         self.gui.progress.stop_timer()
@@ -1383,7 +1383,10 @@ class Twitch:
                             f"(🎁: {stream_before.drops_enabled and '✔' or '❌'} -> "
                             f"{stream_after.drops_enabled and '✔' or '❌'})"
                         )
-                    self.change_state(State.CHANNEL_SWITCH)
+                    if watching_channel is self._idle_channel:
+                        self.change_state(State.IDLE)
+                    else:
+                        self.change_state(State.CHANNEL_SWITCH)
                 else:
                     # Channel stays ONLINE, and we can still watch it - no change
                     pass

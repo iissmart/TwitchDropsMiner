@@ -1011,7 +1011,7 @@ class ChannelList:
         self.clear_watching()
         iid = channel.iid
         if iid not in self._channel_map:
-            self.display(channel, add=True)
+            return
         self._table.item(iid, tags="watching")
         self._table.see(iid)
 
@@ -1611,6 +1611,7 @@ class SettingsPanel:
         if priority_mode not in self.PRIORITY_MODES:
             priority_mode = PriorityMode.PRIORITY_ONLY
             self._settings.priority_mode = priority_mode
+        self._idle_channel_initial = self._settings.idle_channel
         self._vars: _SettingsVars = {
             "autostart": IntVar(master, 0),
             "language": StringVar(master, _.current),
@@ -1719,14 +1720,8 @@ class SettingsPanel:
             textvariable=self._vars["idle_channel"],
         )
         idle_entry.grid(column=1, row=irow, sticky="w")
-        idle_entry.bind(
-            "<FocusOut>",
-            lambda _event: self._manager._twitch.change_state(State.RESTART),
-        )
-        idle_entry.bind(
-            "<Return>",
-            lambda _event: self._manager._twitch.change_state(State.RESTART),
-        )
+        idle_entry.bind("<FocusOut>", lambda _event: self.update_idle_channel())
+        idle_entry.bind("<Return>", lambda _event: self.update_idle_channel())
         self._vars["idle_channel"].trace_add(
             "write",
             lambda *_: setattr(
@@ -2096,6 +2091,13 @@ class SettingsPanel:
         del self._settings.priority[idx]
         self._settings.alter()
         self.update_priority_choices()
+
+    def update_idle_channel(self) -> None:
+        idle_channel = self._vars["idle_channel"].get().strip().lower()
+        if idle_channel == self._idle_channel_initial:
+            return
+        self._idle_channel_initial = idle_channel
+        self._manager._twitch.change_state(State.RESTART)
 
     def priority_mode(self, event: tk.Event[ttk.Combobox]) -> None:
         mode_name: str = self._vars["priority_mode"].get()
