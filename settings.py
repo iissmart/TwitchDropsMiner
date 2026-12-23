@@ -23,6 +23,8 @@ class SettingsFile(TypedDict):
     enable_badges_emotes: bool
     available_drops_check: bool
     priority_mode: PriorityMode
+    idle_enabled: bool
+    idle_channel: str
 
 
 default_settings: SettingsFile = {

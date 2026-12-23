@@ -726,9 +726,13 @@ class Twitch:
                 if self.settings.dump:
                     self.gui.close()
                     continue
-                self.gui.tray.change_icon("idle")
-                self.gui.status.update(_("gui", "status", "idle"))
-                self.stop_watching()
+                idle_channel = await self.get_idle_channel()
+                if idle_channel is not None:
+                    self.watch(idle_channel)
+                else:
+                    self.gui.tray.change_icon("idle")
+                    self.gui.status.update(_("gui", "status", "idle"))
+                    self.stop_watching()
                 # clear the flag and wait until it's set again
                 self._state_change.clear()
             elif self._state is State.INVENTORY_FETCH:
@@ -1095,6 +1099,7 @@ class Twitch:
             return None
         login = self.settings.idle_channel.strip().lower().lstrip("@").rstrip("/")
         if not login:
+            logger.warning("Idle channel is enabled, but no channel login is configured")
             return None
         if login != self._idle_channel_login:
             self._idle_channel = None
@@ -1105,9 +1110,11 @@ class Twitch:
                     GQL_QUERIES["GetStreamInfo"].with_variables({"channel": login})
                 )
             except GQLException:
+                logger.warning(f"Could not resolve idle channel: {login}")
                 return None
             channel_data: JsonType | None = response["data"]["user"]
             if channel_data is None:
+                logger.warning(f"Idle channel was not found: {login}")
                 return None
             self._idle_channel = Channel(
                 self,
@@ -1115,7 +1122,9 @@ class Twitch:
                 login=channel_data["login"],
                 display_name=channel_data.get("displayName"),
             )
-        if not await self._idle_channel.update_stream():
+            self._idle_channel.external_update(channel_data, [])
+        if not self._idle_channel.online:
+            logger.info(f"Idle channel is offline: {login}")
             return None
         return self._idle_channel
 
@@ -1233,7 +1242,7 @@ class Twitch:
             )
         except GQLException:
             return
-        logger.log(CALL, f"Claimed channel points from: {channel.name}")
+        self.print(f"Claimed channel points from: {channel.name}")
 
     @task_wrapper(critical=True)
     async def _community_points_loop(self) -> NoReturn:
@@ -1277,7 +1286,7 @@ class Twitch:
             )
         except GQLException:
             return
-        logger.log(CALL, f"Claimed channel points from: {channel.name}")
+        self.print(f"Claimed channel points from: {channel.name}")
 
     def restart_watching(self):
         self.gui.progress.stop_timer()
