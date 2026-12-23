@@ -1158,15 +1158,25 @@ class Twitch:
         )
 
     def watch(self, channel: Channel, *, update_status: bool = True):
+        previous_channel = self.watching_channel.get_with_default(None)
+        if previous_channel is not None and previous_channel is self._idle_channel and channel is not self._idle_channel:
+            self.print(f"Stopped idling on {previous_channel.name}; mining drops.")
+
         self.gui.tray.change_icon("active")
         self.gui.channels.set_watching(channel)
         self.watching_channel.set(channel)
-        if update_status:
-            status_text = _("status", "watching").format(channel=channel.name)
+        if update_status and previous_channel is not channel:
+            if channel is self._idle_channel:
+                status_text = f"Idling on {channel.name} (no drops to mine)"
+            else:
+                status_text = _("status", "watching").format(channel=channel.name)
             self.print(status_text)
             self.gui.status.update(status_text)
 
     def stop_watching(self):
+        previous_channel = self.watching_channel.get_with_default(None)
+        if previous_channel is not None and previous_channel is self._idle_channel:
+            self.print(f"Stopped idling on {previous_channel.name}.")
         self.gui.clear_drop()
         self.watching_channel.clear()
         self.gui.channels.clear_watching()
