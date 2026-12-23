@@ -1198,6 +1198,30 @@ class Twitch:
     @staticmethod
     def _find_channel_point_claim(data: Any) -> tuple[str | None, str | None]:
         if isinstance(data, dict):
+            for claim_key in ("claim", "claimAvailable", "claimableReward"):
+                claim = data.get(claim_key)
+                if isinstance(claim, dict):
+                    claim_id = next(
+                        (str(claim[key]) for key in ("claimID", "claimId", "claim_id", "id")
+                         if key in claim and claim[key] is not None),
+                        None,
+                    )
+                    if claim_id is not None:
+                        channel_id = next(
+                            (str(data[key]) for key in ("channelID", "channelId", "channel_id")
+                             if key in data and data[key] is not None),
+                            None,
+                        )
+                        if channel_id is None:
+                            channel = data.get("channel")
+                            if isinstance(channel, dict):
+                                channel_id = next(
+                                    (str(channel[key]) for key in ("id", "channelID", "channelId")
+                                     if key in channel and channel[key] is not None),
+                                    None,
+                                )
+                        return claim_id, channel_id
+
             claim_id = next(
                 (str(data[key]) for key in ("claimID", "claimId", "claim_id")
                  if key in data and data[key] is not None),
@@ -1252,13 +1276,13 @@ class Twitch:
             return
         claim_id, channel_id = self._find_channel_point_claim(context)
         if claim_id is None:
+            self.print(f"Checked channel points for {channel.name}: no claimable bonus")
             return
         await self._claim_channel_points(channel, claim_id, channel_id)
 
     @task_wrapper(critical=True)
     async def _community_points_loop(self) -> NoReturn:
         while True:
-            await asyncio.sleep(300)
             if self._state is State.IDLE:
                 idle_channel = await self.get_idle_channel()
                 if idle_channel is not None:
@@ -1269,6 +1293,7 @@ class Twitch:
             channel = self.watching_channel.get_with_default(None)
             if channel is not None:
                 await self.claim_channel_points(channel)
+            await asyncio.sleep(300)
 
     @task_wrapper
     async def process_community_points(self, user_id: int, message: JsonType) -> None:
