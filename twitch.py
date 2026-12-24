@@ -1372,6 +1372,16 @@ class Twitch:
         for elapsed_polls in range(1, 31):
             if self._state is State.EXIT:
                 return
+            if await channel.update_stream():
+                spade_sent = await channel._send_watch_spade()
+                playlist_sent = await channel.send_watch()
+                logger.info(
+                    "Channel points tester watch heartbeat: spade=%s playlist=%s",
+                    spade_sent,
+                    playlist_sent,
+                )
+            else:
+                logger.warning("Channel points tester: channel went offline")
             await self.claim_channel_points(channel)
             if elapsed_polls < 30:
                 await asyncio.sleep(30)
