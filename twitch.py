@@ -1325,6 +1325,54 @@ class Twitch:
         suffix = f" (total: {total_points})" if total_points is not None else ""
         self.print(f"Claimed channel points from: {channel.name}{suffix}")
 
+    async def run_channel_point_tester(self, login: str) -> None:
+        """Live-test channel-point context, PubSub, and claim mutation."""
+        login = login.strip().lower().lstrip("@").rstrip("/")
+        self.print(f"Channel points tester: resolving {login}")
+        self.gui.start()
+        auth_state = await self.get_auth()
+        await self.websocket.start()
+
+        try:
+            response = await self.gql_request(
+                GQL_QUERIES["GetStreamInfo"].with_variables({"channel": login})
+            )
+        except GQLException:
+            self.print(f"Channel points tester: could not resolve {login}")
+            return
+
+        channel_data: JsonType | None = response["data"]["user"]
+        if channel_data is None:
+            self.print(f"Channel points tester: channel not found: {login}")
+            return
+
+        channel = Channel(
+            self,
+            id=channel_data["id"],
+            login=channel_data["login"],
+            display_name=channel_data.get("displayName"),
+        )
+        channel.external_update(channel_data, [])
+        self.watching_channel.set(channel)
+        self.websocket.add_topics([
+            WebsocketTopic(
+                "Channel", "CommunityPoints", channel.id,
+                self.process_community_points,
+            ),
+            WebsocketTopic(
+                "User", "CommunityPoints", auth_state.user_id,
+                self.process_community_points,
+            ),
+        ])
+
+        self.print(
+            f"Channel points tester: subscribed to {channel.name}; "
+            "checking GQL and PubSub every 30 seconds"
+        )
+        while self._state is not State.EXIT:
+            await self.claim_channel_points(channel)
+            await asyncio.sleep(30)
+
     async def claim_channel_points(self, channel: Channel) -> None:
         try:
             context = await self.gql_request(

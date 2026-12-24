@@ -68,6 +68,7 @@ if __name__ == "__main__":
         log: bool
         tray: bool
         dump: bool
+        test_channel_points: str | None
 
         # TODO: replace int with union of literal values once typeshed updates
         @property
@@ -112,6 +113,10 @@ if __name__ == "__main__":
     parser.add_argument("--tray", action="store_true")
     parser.add_argument("--log", action="store_true")
     parser.add_argument("--dump", action="store_true")
+    parser.add_argument(
+        "--test-channel-points", dest="test_channel_points", metavar="LOGIN",
+        help=argparse.SUPPRESS,
+    )
     # undocumented debug args
     parser.add_argument(
         "--debug-ws", dest="_debug_ws", action="store_true", help=argparse.SUPPRESS
@@ -164,7 +169,10 @@ if __name__ == "__main__":
             loop.add_signal_handler(signal.SIGINT, lambda *_: client.gui.close())
             loop.add_signal_handler(signal.SIGTERM, lambda *_: client.gui.close())
         try:
-            await client.run()
+            if settings.test_channel_points:
+                await client.run_channel_point_tester(settings.test_channel_points)
+            else:
+                await client.run()
         except CaptchaRequired:
             exit_status = 1
             client.prevent_close()
