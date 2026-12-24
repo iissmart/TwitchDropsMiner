@@ -1196,6 +1196,31 @@ class Twitch:
         self.gui.channels.clear_watching()
 
     @staticmethod
+    def _find_channel_point_total(data: Any) -> int | None:
+        if isinstance(data, dict):
+            for key in (
+                "balance", "availablePoints", "available_points", "pointsBalance",
+                "channelPoints", "communityPointsBalance", "community_points_balance",
+                "totalPoints", "points",
+            ):
+                value = data.get(key)
+                if isinstance(value, (int, float)):
+                    return int(value)
+                if isinstance(value, str) and value.isdigit():
+                    return int(value)
+
+            for value in data.values():
+                total = Twitch._find_channel_point_total(value)
+                if total is not None:
+                    return total
+        elif isinstance(data, list):
+            for value in data:
+                total = Twitch._find_channel_point_total(value)
+                if total is not None:
+                    return total
+        return None
+
+    @staticmethod
     def _find_channel_point_claim(data: Any) -> tuple[str | None, str | None]:
         if isinstance(data, dict):
             for claim_key in ("claim", "claimAvailable", "claimableReward"):
@@ -1246,7 +1271,8 @@ class Twitch:
         return None, None
 
     async def _claim_channel_points(
-        self, channel: Channel, claim_id: str, channel_id: str | None
+        self, channel: Channel, claim_id: str, channel_id: str | None,
+        total_points: int | None = None,
     ) -> None:
         if claim_id in self._claimed_channel_point_claims:
             return
@@ -1263,7 +1289,8 @@ class Twitch:
         except GQLException:
             self._claimed_channel_point_claims.discard(claim_id)
             return
-        self.print(f"Claimed channel points from: {channel.name}")
+        suffix = f" (total: {total_points})" if total_points is not None else ""
+        self.print(f"Claimed channel points from: {channel.name}{suffix}")
 
     async def claim_channel_points(self, channel: Channel) -> None:
         try:
@@ -1275,10 +1302,14 @@ class Twitch:
         except GQLException:
             return
         claim_id, channel_id = self._find_channel_point_claim(context)
+        total_points = self._find_channel_point_total(context)
+        suffix = f" (total: {total_points})" if total_points is not None else ""
         if claim_id is None:
-            self.print(f"Checked channel points for {channel.name}: no claimable bonus")
+            self.print(
+                f"Checked channel points for {channel.name}: no claimable bonus{suffix}"
+            )
             return
-        await self._claim_channel_points(channel, claim_id, channel_id)
+        await self._claim_channel_points(channel, claim_id, channel_id, total_points)
 
     @task_wrapper(critical=True)
     async def _community_points_loop(self) -> NoReturn:
