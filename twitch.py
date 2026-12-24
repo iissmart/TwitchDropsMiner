@@ -1008,6 +1008,8 @@ class Twitch:
             # logger.log(CALL, f"Sending watch payload to: {channel.name}")
             last_sent: float = time()
             succeeded: bool = await channel.send_watch()
+            if succeeded:
+                logger.log(CALL, f"Sent channel watch heartbeat to: {channel.name}")
             if not succeeded:
                 logger.log(CALL, f"Watch requested failed for channel: {channel.name}")
             # wait ~15 seconds for a progress update
@@ -1373,12 +1375,10 @@ class Twitch:
             if self._state is State.EXIT:
                 return
             if await channel.update_stream():
-                spade_sent = await channel._send_watch_spade()
-                playlist_sent = await channel.send_watch()
+                heartbeat_sent = await channel.send_watch()
                 logger.info(
-                    "Channel points tester watch heartbeat: spade=%s playlist=%s",
-                    spade_sent,
-                    playlist_sent,
+                    "Channel points tester watch heartbeat: %s",
+                    heartbeat_sent,
                 )
             else:
                 logger.warning("Channel points tester: channel went offline")

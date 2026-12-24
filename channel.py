@@ -480,7 +480,7 @@ class Channel:
             async with self._twitch.request("HEAD", stream_chunk_url) as head_response:
                 if head_response.status != 200:
                     return False
-        return True
+        return await self._send_watch_spade()
 
     async def _send_watch_spade(self) -> bool:
         if self._stream is None:
