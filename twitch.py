@@ -1264,10 +1264,24 @@ class Twitch:
                         return claim_id, channel_id
 
             claim_id = next(
-                (str(data[key]) for key in ("claimID", "claimId", "claim_id")
+                (str(data[key]) for key in (
+                    "claimID", "claimId", "claim_id",
+                )
                  if key in data and data[key] is not None),
                 None,
             )
+            if claim_id is None:
+                claim = data.get("claim")
+                if isinstance(claim, str) and claim:
+                    claim_id = claim
+                elif isinstance(claim, (int, float)):
+                    claim_id = str(claim)
+            if claim_id is None:
+                event_type = str(data.get("type", "")).lower()
+                if "claim" in event_type:
+                    event_id = data.get("id")
+                    if event_id is not None:
+                        claim_id = str(event_id)
             channel_id = next(
                 (str(data[key]) for key in ("channelID", "channelId", "channel_id")
                  if key in data and data[key] is not None),
@@ -1344,6 +1358,11 @@ class Twitch:
 
     @task_wrapper
     async def process_community_points(self, topic_id: int, message: JsonType) -> None:
+        logger.info(
+            "Community points PubSub event for topic %s: %s",
+            topic_id,
+            json_minify(message),
+        )
         claim_id, channel_id = self._find_channel_point_claim(message)
         if claim_id is None:
             return
