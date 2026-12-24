@@ -1175,6 +1175,18 @@ class Twitch:
         if previous_channel is not None and previous_channel is self._idle_channel and channel is not self._idle_channel:
             self.print(f"Stopped idling on {previous_channel.name}; mining drops.")
 
+        if previous_channel is not None and previous_channel is not channel:
+            self.websocket.remove_topics([
+                WebsocketTopic.as_str("Channel", "CommunityPoints", previous_channel.id)
+            ])
+
+        self.websocket.add_topics([
+            WebsocketTopic(
+                "Channel", "CommunityPoints", channel.id,
+                self.process_community_points,
+            )
+        ])
+
         self.gui.tray.change_icon("active")
         self.gui.channels.set_watching(channel)
         self.watching_channel.set(channel)
@@ -1189,6 +1201,10 @@ class Twitch:
 
     def stop_watching(self):
         previous_channel = self.watching_channel.get_with_default(None)
+        if previous_channel is not None:
+            self.websocket.remove_topics([
+                WebsocketTopic.as_str("Channel", "CommunityPoints", previous_channel.id)
+            ])
         if previous_channel is not None and previous_channel is self._idle_channel:
             self.print(f"Stopped idling on {previous_channel.name}.")
         self.gui.clear_drop()
@@ -1327,8 +1343,7 @@ class Twitch:
             await asyncio.sleep(300)
 
     @task_wrapper
-    async def process_community_points(self, user_id: int, message: JsonType) -> None:
-        del user_id
+    async def process_community_points(self, topic_id: int, message: JsonType) -> None:
         claim_id, channel_id = self._find_channel_point_claim(message)
         if claim_id is None:
             return
