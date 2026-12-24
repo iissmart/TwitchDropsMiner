@@ -1367,11 +1367,20 @@ class Twitch:
 
         self.print(
             f"Channel points tester: subscribed to {channel.name}; "
-            "checking GQL and PubSub every 30 seconds"
+            "checking GQL and PubSub every 30 seconds for up to 15 minutes"
         )
-        while self._state is not State.EXIT:
+        for elapsed_polls in range(1, 31):
+            if self._state is State.EXIT:
+                return
             await self.claim_channel_points(channel)
-            await asyncio.sleep(30)
+            if elapsed_polls < 30:
+                await asyncio.sleep(30)
+        result = (
+            "Channel points tester: no claim appeared after 15 minutes; "
+            "ChannelPointsContext/PubSub did not expose a claim"
+        )
+        logger.info(result)
+        self.print(result)
 
     async def claim_channel_points(self, channel: Channel) -> None:
         try:
@@ -1382,7 +1391,7 @@ class Twitch:
             )
         except GQLException:
             return
-        logger.debug("Channel points context for %s: %s", channel.name, json_minify(context))
+        logger.debug("Channel points context for %s: %s", channel.name, json.dumps(context))
         claim_id, channel_id = self._find_channel_point_claim(context)
         total_points = self._find_channel_point_total(context)
         suffix = f" (total: {total_points})" if total_points is not None else ""
@@ -1413,7 +1422,7 @@ class Twitch:
         logger.info(
             "Community points PubSub event for topic %s: %s",
             topic_id,
-            json_minify(message),
+            json.dumps(message),
         )
         claim_id, channel_id = self._find_channel_point_claim(message)
         if claim_id is None:
