@@ -1239,7 +1239,10 @@ class Twitch:
     @staticmethod
     def _find_channel_point_claim(data: Any) -> tuple[str | None, str | None]:
         if isinstance(data, dict):
-            for claim_key in ("claim", "claimAvailable", "claimableReward"):
+            for claim_key in (
+                "claim", "claimAvailable", "claimableReward", "availableClaim",
+                "available_claim",
+            ):
                 claim = data.get(claim_key)
                 if isinstance(claim, dict):
                     claim_id = next(
@@ -1331,6 +1334,7 @@ class Twitch:
             )
         except GQLException:
             return
+        logger.debug("Channel points context for %s: %s", channel.name, json_minify(context))
         claim_id, channel_id = self._find_channel_point_claim(context)
         total_points = self._find_channel_point_total(context)
         suffix = f" (total: {total_points})" if total_points is not None else ""
